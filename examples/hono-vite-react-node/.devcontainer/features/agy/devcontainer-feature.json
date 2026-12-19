@@ -7,9 +7,7 @@
     "version": {
       "type": "string",
       "default": "latest",
-      "proposals": [
-        "latest"
-      ],
+      "proposals": ["latest"],
       "description": "\"latest\" resolves the official manifest at build time and verifies the tarball's sha512 from it. A pinned \"<version>-<buildid>\" (e.g. 1.6.1-5833254750781440) also requires the sha512 option; the build fails closed without it."
     },
     "sha512": {
@@ -23,7 +21,5 @@
       "description": "Workspace root that agy trusts without a prompt (plus the current directory when agy runs below it). Must match the example's workspaceFolder."
     }
   },
-  "installsAfter": [
-    "ghcr.io/devcontainers/features/common-utils"
-  ]
+  "installsAfter": ["ghcr.io/devcontainers/features/common-utils"]
 }
