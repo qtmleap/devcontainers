@@ -1,0 +1,5 @@
+# Template -> clippy.toml (matches qtmleap/rust-lints)
+too-many-lines-threshold = 100
+cognitive-complexity-threshold = 25
+too-many-arguments-threshold = 8
+type-complexity-threshold = 250

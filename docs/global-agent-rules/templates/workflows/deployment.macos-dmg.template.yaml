@@ -1,0 +1,324 @@
+# Template: macOS app — Developer ID signed + notarized DMG release  ->  .github/workflows/deployment.yaml
+#
+# Stack:   macOS Xcode app distributed outside the Mac App Store (GitHub Releases, optional R2 mirror)
+# Replace: <APP> (Xcode project + product name), <SCHEME> (shared scheme), <app> (lowercase slug)
+# GitHub environment `release` secrets:
+#   NOTARY_KEY_ID / NOTARY_ISSUER_ID / NOTARY_KEY_CONTENT   App Store Connect API key used by `notarytool`
+#   APPLE_TEAM_ID                                          10-char team ID
+#   Signing — EITHER:
+#     MACOS_CERTIFICATE_BASE64 / MACOS_CERTIFICATE_PASSWORD  base64 Developer ID Application .p12
+#   OR (match):
+#     MATCH_PASSWORD + TESTFLIGHT_MATCH_APP_CLIENT_ID / TESTFLIGHT_MATCH_APP_PRIVATE_KEY (or MATCH_GIT_BASIC_AUTHORIZATION)
+#     vars.MATCH_GIT_URL (e.g. https://github.com/qtmleap/match.git)
+#   Optional: QUANTUMLEAP_READ_TOKEN (private SPM fallback)
+# Project:  Release config must enable Hardened Runtime (ENABLE_HARDENED_RUNTIME = YES) or notarization fails.
+name: Deployment
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)build and release (e.g. v1.2.0)
+        required: true
+        type: string
+      prerelease:
+        description: Mark the GitHub Release as a pre-release
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  package:
+    name: Build, Sign & Notarize DMG
+    runs-on: macos-15
+    # runs-on: [self-hosted, macos-latest]   # qtmleap self-hosted Mac
+    environment: release
+    timeout-minutes: 60
+    env:
+      HAS_P12: ${{ secrets.MACOS_CERTIFICATE_BASE64 != '' }}
+      HAS_MATCH_APP: ${{ secrets.TESTFLIGHT_MATCH_APP_CLIENT_ID != '' && secrets.TESTFLIGHT_MATCH_APP_PRIVATE_KEY != '' }}
+      GIT_TERMINAL_PROMPT: "0"
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Validate SemVer tag
+        id: version
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$RELEASE_TAG' is not SemVer (expected vMAJOR.MINOR.PATCH[-pre][+build])"
+            exit 1
+          fi
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+
+      - name: Mint short-lived GitHub App tokens
+        id: match-token
+        if: env.HAS_MATCH_APP == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.TESTFLIGHT_MATCH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TESTFLIGHT_MATCH_APP_PRIVATE_KEY }}
+          owner: qtmleap
+          repositories: |
+            match
+            QuantumLeap
+          permission-contents: read
+
+      # Job-scoped git config via GIT_CONFIG_COUNT — never `git config --global`.
+      - name: Configure QuantumLeap SPM access (scoped)
+        env:
+          SPM_TOKEN: ${{ steps.match-token.outputs.token || secrets.QUANTUMLEAP_READ_TOKEN }}
+        run: |
+          if [ -z "$SPM_TOKEN" ]; then
+            echo "::notice::No QuantumLeap credentials configured; skipping private SPM auth."
+            exit 0
+          fi
+          AUTH=$(printf 'x-access-token:%s' "$SPM_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$AUTH"
+          {
+            echo "GIT_CONFIG_COUNT=2"
+            echo "GIT_CONFIG_KEY_0=http.https://github.com/qtmleap/QuantumLeap.git.extraheader"
+            echo "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $AUTH"
+            echo "GIT_CONFIG_KEY_1=http.https://github.com/qtmleap/QuantumLeap.extraheader"
+            echo "GIT_CONFIG_VALUE_1=AUTHORIZATION: basic $AUTH"
+          } >> "$GITHUB_ENV"
+
+      - name: Create temporary CI keychain
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PASSWORD=$(openssl rand -base64 32)
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          KEYCHAIN_PATH="$RUNNER_TEMP/<app>-${{ github.run_id }}.keychain-db"
+          ORIGINAL_DEFAULT=$(security default-keychain -d user | sed -E 's/^[[:space:]]*"?//; s/"?[[:space:]]*$//')
+          KEYCHAIN_LIST_FILE="$RUNNER_TEMP/<app>-${{ github.run_id }}.keychains.list"
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"?//; s/"?[[:space:]]*$//' > "$KEYCHAIN_LIST_FILE"
+          # Export cleanup state BEFORE mutating keychains so `if: always()` always cleans up.
+          {
+            echo "KEYCHAIN_PATH=$KEYCHAIN_PATH"
+            echo "KEYCHAIN_PASSWORD=$KEYCHAIN_PASSWORD"
+            echo "ORIGINAL_DEFAULT_KEYCHAIN=$ORIGINAL_DEFAULT"
+            echo "ORIGINAL_KEYCHAIN_LIST_FILE=$KEYCHAIN_LIST_FILE"
+          } >> "$GITHUB_ENV"
+
+          EXISTING_KEYCHAINS=()
+          while IFS= read -r kc; do
+            [ -n "$kc" ] && EXISTING_KEYCHAINS+=("$kc")
+          done < "$KEYCHAIN_LIST_FILE"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "${EXISTING_KEYCHAINS[@]}"
+
+      - name: Import Developer ID certificate (.p12)
+        if: env.HAS_P12 == 'true'
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$CERT_PATH"
+          chmod 600 "$CERT_PATH"
+          security import "$CERT_PATH" -k "$KEYCHAIN_PATH" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security -T /usr/bin/productbuild
+          rm -f "$CERT_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+
+      - name: Fetch Developer ID certificate (match)
+        if: env.HAS_P12 != 'true'
+        env:
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD || secrets.TESTFLIGHT_MATCH_PASSWORD }}
+          MATCH_GIT_URL: ${{ vars.MATCH_GIT_URL || 'https://github.com/qtmleap/match.git' }}
+          MATCH_GIT_TOKEN: ${{ steps.match-token.outputs.token }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$MATCH_PASSWORD" ]; then
+            echo "::error::Provide MACOS_CERTIFICATE_BASE64 or MATCH_PASSWORD (+ match repo access)."
+            exit 1
+          fi
+          if [ -z "$MATCH_GIT_BASIC_AUTHORIZATION" ] && [ -n "$MATCH_GIT_TOKEN" ]; then
+            MATCH_GIT_BASIC_AUTHORIZATION=$(printf 'x-access-token:%s' "$MATCH_GIT_TOKEN" | base64 | tr -d '\n')
+          fi
+          printf '::add-mask::%s\n' "$MATCH_GIT_BASIC_AUTHORIZATION"
+          export MATCH_GIT_BASIC_AUTHORIZATION
+          unset MATCH_GIT_TOKEN
+          command -v fastlane >/dev/null 2>&1 || brew install fastlane
+          fastlane run match \
+            type:developer_id platform:macos readonly:true \
+            git_url:"$MATCH_GIT_URL" team_id:"$APPLE_TEAM_ID" \
+            keychain_name:"$KEYCHAIN_PATH" keychain_password:"$KEYCHAIN_PASSWORD"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+
+      - name: Archive & export (Developer ID)
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="$RUNNER_TEMP/<APP>.xcarchive"
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          xcodebuild archive \
+            -project "<APP>.xcodeproj" \
+            -scheme "<SCHEME>" \
+            -configuration Release \
+            -destination "generic/platform=macOS" \
+            -archivePath "$ARCHIVE" \
+            -scmProvider system \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            MARKETING_VERSION="${VERSION%%[-+]*}" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Developer ID Application" \
+            OTHER_CODE_SIGN_FLAGS="--keychain $KEYCHAIN_PATH --timestamp"
+
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>developer-id</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Developer ID Application</string>
+          </dict>
+          </plist>
+          PLIST
+
+          xcodebuild -exportArchive \
+            -archivePath "$ARCHIVE" \
+            -exportPath "$EXPORT_DIR" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          codesign --verify --deep --strict --verbose=2 "$EXPORT_DIR/<APP>.app"
+
+      - name: Create, sign & notarize DMG
+        env:
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          NOTARY_KEY_CONTENT: ${{ secrets.NOTARY_KEY_CONTENT }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist "$RUNNER_TEMP/dmg-root"
+          cp -R "$RUNNER_TEMP/export/<APP>.app" "$RUNNER_TEMP/dmg-root/"
+          ln -s /Applications "$RUNNER_TEMP/dmg-root/Applications"
+          DMG="dist/<APP>-${VERSION}.dmg"
+          hdiutil create -volname "<APP>" -srcfolder "$RUNNER_TEMP/dmg-root" -ov -format UDZO "$DMG"
+          codesign --force --sign "Developer ID Application" --keychain "$KEYCHAIN_PATH" --timestamp "$DMG"
+
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${NOTARY_KEY_ID}.p8"
+          umask 077
+          printf '%s' "$NOTARY_KEY_CONTENT" > "$KEY_PATH"
+          chmod 600 "$KEY_PATH"
+          xcrun notarytool submit "$DMG" \
+            --key "$KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+            --wait --timeout 30m
+          rm -f "$KEY_PATH"
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
+
+          (cd dist && shasum -a 256 *.dmg > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      - name: Cleanup keychain & keys
+        if: always()
+        run: |
+          if [ -n "${ORIGINAL_KEYCHAIN_LIST_FILE:-}" ] && [ -f "$ORIGINAL_KEYCHAIN_LIST_FILE" ]; then
+            RESTORE_KEYCHAINS=()
+            while IFS= read -r kc; do
+              [ -n "$kc" ] && RESTORE_KEYCHAINS+=("$kc")
+            done < "$ORIGINAL_KEYCHAIN_LIST_FILE"
+            if [ "${#RESTORE_KEYCHAINS[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${RESTORE_KEYCHAINS[@]}" || true
+            fi
+            rm -f "$ORIGINAL_KEYCHAIN_LIST_FILE" || true
+          fi
+          if [ -n "${ORIGINAL_DEFAULT_KEYCHAIN:-}" ]; then
+            security default-keychain -s "$ORIGINAL_DEFAULT_KEYCHAIN" || true
+          fi
+          if [ -n "${KEYCHAIN_PATH:-}" ] && [ -f "$KEYCHAIN_PATH" ]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
+          fi
+          rm -f "$RUNNER_TEMP"/*.p8 "$RUNNER_TEMP"/*.p12 || true
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: <app>-dmg
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download DMG artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: <app>-dmg
+          path: dist
+
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TAG }}
+          prerelease: ${{ inputs.prerelease || contains(env.RELEASE_TAG, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/*.dmg
+            dist/SHA256SUMS
+
+      # Optional: mirror to Cloudflare R2 (S3-compatible) for a stable download URL.
+      # Secrets: R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY; vars: R2_BUCKET
+      # - name: Upload to Cloudflare R2
+      #   env:
+      #     AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      #     AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      #     AWS_DEFAULT_REGION: auto
+      #     R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      #   run: |
+      #     for f in dist/*.dmg dist/SHA256SUMS; do
+      #       aws s3 cp "$f" "s3://${{ vars.R2_BUCKET }}/releases/${RELEASE_TAG}/$(basename "$f")" --endpoint-url "$R2_ENDPOINT"
+      #       aws s3 cp "$f" "s3://${{ vars.R2_BUCKET }}/releases/latest/$(basename "$f")" --endpoint-url "$R2_ENDPOINT"
+      #     done

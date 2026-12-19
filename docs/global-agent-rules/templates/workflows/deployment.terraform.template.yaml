@@ -1,0 +1,137 @@
+# Template: Terraform plan / apply (.github/workflows/deployment.yaml)
+#
+# SAFETY POLICY (qtmleap/infra): infrastructure is NEVER applied automatically on merge.
+# This workflow is manual-only (`workflow_dispatch`): run it with `action: plan` to review, then
+# re-run with `action: apply` (gated by the `production` environment's required reviewers).
+#
+# Required repository/environment configuration:
+#   vars.AWS_ROLE_ARN  - IAM role assumed via GitHub OIDC
+#   vars.AWS_REGION    - AWS region
+#   environment `production` with required reviewers
+#
+# Runner: `ubuntu-latest` is the portable default. For qtmleap org repos, switch every job with:
+#   runs-on: [self-hosted, ubuntu-latest, docker]
+name: Terraform
+
+on:
+  workflow_dispatch:
+    inputs:
+      module_dir:
+        description: Root module directory (e.g. ./envs/production)
+        type: string
+        required: true
+      action:
+        description: plan (default) or apply
+        type: choice
+        options:
+          - plan
+          - apply
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ inputs.module_dir }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan ${{ inputs.module_dir }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Validate module_dir
+        env:
+          MODULE_DIR: ${{ inputs.module_dir }}
+        run: |
+          if [[ ! "$MODULE_DIR" =~ ^[A-Za-z0-9_./-]+$ ]] || [[ "$MODULE_DIR" == *..* ]]; then
+            echo "::error::Invalid module_dir: $MODULE_DIR"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Ensure module_dir exists
+        env:
+          MODULE_DIR: ${{ inputs.module_dir }}
+        run: |
+          if [ ! -d "$MODULE_DIR" ]; then
+            echo "::error::module_dir not found: $MODULE_DIR"
+            exit 1
+          fi
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~> 1.15"
+          terraform_wrapper: false
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init
+        working-directory: ${{ inputs.module_dir }}
+        run: terraform init -input=false
+
+      - name: Plan
+        working-directory: ${{ inputs.module_dir }}
+        run: terraform plan -input=false -no-color -out=tfplan
+
+      - name: Summarize plan
+        working-directory: ${{ inputs.module_dir }}
+        env:
+          MODULE_DIR: ${{ inputs.module_dir }}
+        run: |
+          {
+            echo "## Terraform plan: \`$MODULE_DIR\`"
+            echo
+            echo '```diff'
+            terraform show -no-color tfplan
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tfplan
+          path: ${{ inputs.module_dir }}/tfplan
+          if-no-files-found: error
+          retention-days: 1
+
+  apply:
+    name: Apply ${{ inputs.module_dir }}
+    if: inputs.action == 'apply'
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "~> 1.15"
+          terraform_wrapper: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: tfplan
+          path: ${{ inputs.module_dir }}
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Init
+        working-directory: ${{ inputs.module_dir }}
+        run: terraform init -input=false
+
+      - name: Apply
+        working-directory: ${{ inputs.module_dir }}
+        run: terraform apply -input=false -auto-approve tfplan

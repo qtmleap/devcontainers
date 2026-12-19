@@ -1,0 +1,92 @@
+# Template: Swift Package release  ->  .github/workflows/deployment.yaml
+#
+# Stack:   SwiftPM library consumed by tag (SwiftPM resolves versions from git tags; no registry upload)
+# Trigger: push a SemVer tag (`v1.2.3` or `1.2.3`, optional `-beta.1` pre-release suffix)
+# Secrets: none (uses the built-in GITHUB_TOKEN)
+name: Deployment
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+      - "[0-9]+.[0-9]+.[0-9]+*"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tag must be SemVer and reachable from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not SemVer"
+            exit 1
+          fi
+          # compare/<default>...<sha>: "behind" or "identical" => the tagged commit is on the default branch.
+          STATUS=$(gh api "repos/${GITHUB_REPOSITORY}/compare/${DEFAULT_BRANCH}...${SHA}" --jq '.status')
+          case "$STATUS" in
+            behind|identical) echo "Tag $TAG ($SHA) is reachable from $DEFAULT_BRANCH" ;;
+            *) echo "::error::Tag $TAG ($SHA) is not on $DEFAULT_BRANCH (compare status: $STATUS)"; exit 1 ;;
+          esac
+
+  test:
+    name: Build & Test
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_APP=$(ls -d /Applications/Xcode_*.app /Applications/Xcode.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          swift --version
+
+      - name: Build (including tests)
+        run: swift build --build-tests
+
+      - name: Test
+        run: swift test --skip-build --parallel
+
+  release:
+    name: GitHub Release
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; nothing to do."
+            exit 0
+          fi
+          ARGS=(--repo "$GITHUB_REPOSITORY" --verify-tag --target "$SHA" --title "$TAG" --generate-notes)
+          if [[ "$TAG" == *-* ]]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "$TAG" "${ARGS[@]}"

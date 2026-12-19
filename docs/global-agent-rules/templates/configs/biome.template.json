@@ -1,0 +1,41 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.5.14/schema.json",
+  "extends": ["./biome-plugins/preset.json"],
+  "plugins": [
+    "./biome-plugins/max-file-lines.grit",
+    "./biome-plugins/no-js-import-extension.grit",
+    "./biome-plugins/no-relative-import.grit",
+    "./biome-plugins/no-let.grit",
+    "./biome-plugins/no-new-date.grit"
+  ],
+  "assist": { "actions": { "source": { "organizeImports": "on" } } },
+  "files": {
+    "includes": ["**", "!**/node_modules", "!**/dist", "!**/.wrangler", "!**/biome-plugins"]
+  },
+  "linter": { "enabled": true, "rules": { "recommended": true } },
+  "formatter": {
+    "enabled": true,
+    "formatWithErrors": false,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineEnding": "lf",
+    "lineWidth": 80
+  },
+  "javascript": {
+    "formatter": {
+      "enabled": true,
+      "arrowParentheses": "always",
+      "bracketSameLine": false,
+      "bracketSpacing": true,
+      "jsxQuoteStyle": "single",
+      "quoteStyle": "single",
+      "quoteProperties": "asNeeded",
+      "semicolons": "asNeeded",
+      "indentStyle": "space",
+      "indentWidth": 2,
+      "lineWidth": 120,
+      "trailingCommas": "none"
+    }
+  },
+  "json": { "formatter": { "trailingCommas": "none" } }
+}
