@@ -1,0 +1,4 @@
+# Template -> dylint.toml
+# Requires `[workspace.metadata.dylint]` pointing to https://github.com/qtmleap/rust-lints
+[max_file_lines]
+threshold = 400

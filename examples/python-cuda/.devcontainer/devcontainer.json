@@ -31,6 +31,7 @@
     "source=${localEnv:HOME}/.aws,target=/home/vscode/.aws,type=bind,consistency=cached,readonly",
     "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind,consistency=cached",
     "source=${localEnv:HOME}/.codex,target=/home/vscode/.codex,type=bind,consistency=cached",
+    "source=${localEnv:HOME}/.gemini/antigravity-cli,target=/home/vscode/.gemini/antigravity-cli,type=bind,consistency=cached",
     "source=${localEnv:HOME}/.ssh,target=/home/vscode/.ssh,type=bind,consistency=cached,readonly",
     "source=${localEnv:HOME}/.config/gh,target=/home/vscode/.config/gh,type=bind,consistency=cached,readonly"
   ],
@@ -50,6 +51,8 @@
     "ghcr.io/thamaji/devcontainer-features/codex-cli:1": {
       "VERSION": "latest"
     },
+    // Installs agy (Google Antigravity CLI) with approval prompts off (always-proceed, set by the container's wrapper). The mounted ~/.gemini/antigravity-cli is read-write: agy's login and state live on the host. See README §5.
+    "./features/agy": {},
     "ghcr.io/shyim/devcontainers-features/bun:0": {},
     "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
       "moby": false,

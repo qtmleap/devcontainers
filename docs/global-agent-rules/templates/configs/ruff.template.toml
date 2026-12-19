@@ -1,0 +1,13 @@
+# Template -> ruff.toml
+target-version = "py312"
+line-length = 120
+extend-exclude = ["*.md"]
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"

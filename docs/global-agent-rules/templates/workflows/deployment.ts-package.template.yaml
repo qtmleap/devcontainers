@@ -1,0 +1,109 @@
+# Template: TypeScript / Bun library -> GitHub Packages (npm.pkg.github.com)  ->  .github/workflows/deployment.yaml
+#
+# Stack:   `@qtmleap/*` npm packages built with Bun
+# package.json requirements:
+#   "name": "@qtmleap/<pkg>", "version": "X.Y.Z",
+#   "publishConfig": { "registry": "https://npm.pkg.github.com" },
+#   "repository": "github:qtmleap/<repo>"
+# Trigger: push tag `vX.Y.Z` matching package.json `version` (dispatch = dry run unless `dry_run` is off and
+#          the workflow is dispatched on a tag ref).
+# Secrets: none (built-in GITHUB_TOKEN with packages:write)
+name: Deployment
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run `bun publish --dry-run` only
+        type: boolean
+        default: true
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    name: Publish to GitHub Packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NPM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Check version matches tag
+        run: |
+          set -euo pipefail
+          VERSION=$(jq -r '.version // empty' package.json)
+          NAME=$(jq -r '.name // empty' package.json)
+          echo "Package: ${NAME}@${VERSION}"
+          if [[ "$NAME" != @qtmleap/* ]]; then
+            echo "::error::GitHub Packages requires the scope to match the owner (@qtmleap/*); got '$NAME'"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$VERSION" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $VERSION"
+              exit 1
+            fi
+          elif [ "${{ inputs.dry_run }}" != "true" ]; then
+            echo "::error::Real publishes must run on a vX.Y.Z tag ref (dispatch on the tag, or push the tag)."
+            exit 1
+          fi
+
+      # Token is expanded by Bun from $NPM_TOKEN at runtime — it is never written to disk.
+      # An existing ~/.npmrc (self-hosted runners) is backed up and restored in the cleanup step.
+      - name: Configure ~/.npmrc for @qtmleap
+        run: |
+          if [ -f "$HOME/.npmrc" ]; then cp "$HOME/.npmrc" "$RUNNER_TEMP/npmrc.backup"; fi
+          {
+            echo "@qtmleap:registry=https://npm.pkg.github.com"
+            echo '//npm.pkg.github.com/:_authToken=${NPM_TOKEN}'
+          } > "$HOME/.npmrc"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build
+        run: bun run build
+
+      - name: Test
+        run: |
+          if jq -e '.scripts.test' package.json >/dev/null; then
+            bun run test
+          else
+            bun test
+          fi
+
+      - name: Publish
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${{ inputs.dry_run }}" != "true" ]; then
+            bun publish --access restricted
+          else
+            bun publish --dry-run
+          fi
+
+      - name: Restore ~/.npmrc
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/npmrc.backup" ]; then
+            mv "$RUNNER_TEMP/npmrc.backup" "$HOME/.npmrc"
+          else
+            rm -f "$HOME/.npmrc"
+          fi

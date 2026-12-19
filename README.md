@@ -207,7 +207,9 @@ examples/<name>/
 ```
 
 No example carries agent tooling. The agents come from the user's own Claude
-Code installation, not from anything this repository copies (see §5).
+Code installation, not from anything this repository copies (see §5). The one
+agent-related file an example does carry is `.devcontainer/features/agy/`, a
+local Feature that only installs the `agy` CLI (§5).
 `examples/swift-ios-tweak-jailed/` is the only example carrying a `scripts/`
 directory, and it holds iOS build assets.
 
@@ -279,6 +281,8 @@ There are no separate seats to start and nothing to attach to.
 | Bun | `features` → `shyim/devcontainers-features/bun` | Runs the plugins' MCP servers, which are Bun scripts. |
 | CommitGuard | `features` → `tkgstrator/commitguard` | Guarded `git` for the workspace repository; see [Guarded Git](#guarded-git-commitguard). |
 | `~/.claude` mount | `mounts` | Carries the installed plugins and the Claude login into the container. |
+| Antigravity CLI (`agy`) | `features` → `./features/agy` (local Feature in each example's `.devcontainer/`) | Installs `agy` with self-update off (rebuild to update). Its wrapper passes container-only settings on every run with `--settings` (never saved): `toolPermission: "always-proceed"`, so tools, including headless `agy -p` shell commands, run without approval because the container is the sandbox, and the workspace (and any directory below it) is trusted without a prompt. |
+| `~/.gemini/antigravity-cli` mount | `mounts` | Carries the `agy` login and state into the container. |
 | `playwright-mcp.config.json` | repository root, copied in Step 1 | Browser settings for the Playwright MCP. The plugin passes `--config` when this file exists at the project root and falls back to its own defaults when it does not. |
 
 ### Credentials
@@ -309,6 +313,28 @@ the project. To use the same configuration from a host shell, run
 
 The existing host `~/.claude` and `~/.codex` bind mounts remain available, but
 Codex launched with the workspace `CODEX_HOME` uses the project's directory.
+
+`agy` inherits the host login through the read-write `~/.gemini/antigravity-cli`
+bind mount; nothing is copied or generated on the host. A bind mount whose
+source is missing makes the container fail to start, so on a host that has never
+used `agy`, run `mkdir -p ~/.gemini/antigravity-cli` before opening the
+container and sign in with `agy login`, on the host or inside the container. The
+always-proceed settings are not written there, but `agy` writes its own state
+(history, logs, `bin/agentapi`) to that directory, and answering "Yes, I trust
+this folder" for a path outside the workspace appends that container path to
+the host's `trustedWorkspaces`. A `--settings` flag or `AGY_SETTINGS` (inline
+JSON or a file path) **replaces** the baked settings for that run, so repeat
+`"toolPermission":"always-proceed"` in it to stay approval-free.
+
+> **`agy` runs without approval prompts, and the container is a weak sandbox.**
+> Every example also mounts the host's `~/.ssh`, `~/.aws` and `~/.config/gh`
+> (read-only, but readable), the writable `~/.claude`, `~/.codex` and
+> `~/.gemini/antigravity-cli` (which holds the `agy` OAuth token), and usually
+> the host Docker socket. An approval-free agent in that container can read
+> those credentials, change the mounted agent state, and start containers on the
+> host. The always-proceed *setting* is session-only, but the *access* is real:
+> use `agy` here only on repositories you trust, and drop mounts a project does
+> not need.
 
 ### Guarded Git (commitguard)
 
@@ -410,6 +436,14 @@ Rules for any agent modifying this repository:
    file's contents would be byte-identical across every conceivable example,
    it belongs at the repository root. Otherwise it belongs inside the
    relevant example folder.
+
+   The one exception is a local Dev Container Feature (`.devcontainer/features/agy/`).
+   The Dev Containers spec resolves a local Feature only from inside the
+   example's own `.devcontainer/` folder, so it cannot live at the root, and an
+   example must stay copyable as-is (rule 1). It is therefore kept as a
+   byte-identical copy in every example; when editing it, change all copies
+   together (`md5 examples/*/.devcontainer/features/agy/*` must show one hash
+   per file).
 
 3. **`.github/workflows/` is always per-example.** GitHub Actions workflows
    depend on the runtime (Bun, uv, cargo, swift) to execute. Even the

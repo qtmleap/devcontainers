@@ -1,0 +1,150 @@
+# Template: Go binary release (.github/workflows/deployment.yaml)
+# Cross-compiles linux/darwin x amd64/arm64 (CGO disabled) and publishes a GitHub Release.
+#
+# Runner: `ubuntu-latest` is the portable default. For qtmleap org repos, switch every job with:
+#   runs-on: [self-hosted, ubuntu-latest, docker]
+#
+# Usage: `git tag vX.Y.Z && git push origin vX.Y.Z`. `workflow_dispatch` only builds (dry run);
+# the release job runs for tag refs only.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.ref }}"
+  cancel-in-progress: false
+
+env:
+  # Binary name and main package path (use `.` for a root main package).
+  BIN_NAME: my-tool
+  MAIN_PKG: ./cmd/my-tool
+
+jobs:
+  binaries:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        goos: [linux, darwin]
+        goarch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          mkdir -p build
+          go build -trimpath \
+            -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" \
+            -o "build/${BIN_NAME}" "${MAIN_PKG}"
+
+      # Only the runner's native target (linux/amd64) can be executed here.
+      - name: Smoke test
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: ./build/${BIN_NAME} --version
+
+      - name: Package
+        run: |
+          name="${BIN_NAME}_${GITHUB_REF_NAME}_${{ matrix.goos }}_${{ matrix.goarch }}"
+          mkdir -p dist
+          tar -czf "dist/${name}.tar.gz" -C build "${BIN_NAME}"
+          (cd dist && sha256sum "${name}.tar.gz" > "${name}.tar.gz.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: GitHub Release
+    needs: binaries
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Clean workspace
+        run: rm -rf dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+
+      - name: Combine and verify checksums
+        working-directory: dist
+        run: |
+          cat ./*.sha256 > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: |
+            dist/*.tar.gz
+            dist/SHA256SUMS
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+
+  # Optional: multi-arch Docker image -> GHCR (needs a Dockerfile; uncomment to enable).
+  # docker:
+  #   name: Docker image
+  #   needs: binaries
+  #   if: startsWith(github.ref, 'refs/tags/v')
+  #   runs-on: ubuntu-latest
+  #   permissions:
+  #     contents: read
+  #     packages: write
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - uses: docker/setup-qemu-action@v4
+  #     - uses: docker/setup-buildx-action@v4
+  #     - uses: docker/login-action@v4
+  #       with:
+  #         registry: ghcr.io
+  #         username: ${{ github.actor }}
+  #         password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+  #     - name: Image name
+  #       run: echo "IMAGE=ghcr.io/$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+  #     - id: meta
+  #       uses: docker/metadata-action@v6
+  #       with:
+  #         images: ${{ env.IMAGE }}
+  #         tags: |
+  #           type=semver,pattern={{version}}
+  #           type=semver,pattern={{major}}.{{minor}}
+  #           type=raw,value=latest
+  #     - uses: docker/build-push-action@v7
+  #       env:
+  #         DOCKER_BUILD_RECORD_UPLOAD: "false"
+  #       with:
+  #         context: .
+  #         platforms: linux/amd64,linux/arm64
+  #         push: true
+  #         tags: ${{ steps.meta.outputs.tags }}
+  #         labels: ${{ steps.meta.outputs.labels }}
+  #         build-args: |
+  #           VERSION=${{ github.ref_name }}
+  #         cache-from: type=gha
+  #         cache-to: type=gha,mode=max
