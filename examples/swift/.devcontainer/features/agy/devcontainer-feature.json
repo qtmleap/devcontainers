@@ -1,0 +1,29 @@
+{
+  "id": "agy",
+  "version": "1.0.0",
+  "name": "Google Antigravity CLI (agy)",
+  "description": "Installs the Google Antigravity CLI as `agy`: auto-update off, and a wrapper that passes container-only session settings (toolPermission always-proceed, workspace trusted) via --settings. The container is the sandbox. The session settings are never saved, but the bind-mounted ~/.gemini/antigravity-cli is read-write, so agy's own state (login, history, trusted workspaces) is written to the host.",
+  "options": {
+    "version": {
+      "type": "string",
+      "default": "latest",
+      "proposals": [
+        "latest"
+      ],
+      "description": "\"latest\" resolves the official manifest at build time and verifies the tarball's sha512 from it. A pinned \"<version>-<buildid>\" (e.g. 1.6.1-5833254750781440) also requires the sha512 option; the build fails closed without it."
+    },
+    "sha512": {
+      "type": "string",
+      "default": "",
+      "description": "Expected sha512 (hex) of the tarball. Required when version is pinned; when set with \"latest\" it must match the manifest's value."
+    },
+    "workspaceFolder": {
+      "type": "string",
+      "default": "/home/vscode/app",
+      "description": "Workspace root that agy trusts without a prompt (plus the current directory when agy runs below it). Must match the example's workspaceFolder."
+    }
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}
