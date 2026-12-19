@@ -7,8 +7,9 @@
 
 ## Standard Development Flow
 1. **Design (設計)**:
-   - Delegate to **Neon** (`antigravity` / `gemini-4-neon`, `thought_level: "high"`) or **Carbon** (`antigravity` / `gemini-4-carbon`, `thought_level: "high"`).
-   - **ML / machine learning tasks**: Always use **Neon** exclusively; for all other domains, choose between **Neon** and **Carbon** based on the task.
+   - Default to **Neon** (`antigravity` / `gemini-4-neon`, `thought_level: "high"`) — `high` is sufficient for standard design work (no need to escalate to `xhigh` by default).
+   - **Carbon** (`antigravity` / `gemini-4-carbon`, `thought_level: "high"`) may also be used for non-ML domains when appropriate, though **Neon (`high`)** alone is generally sufficient.
+   - **ML / machine learning tasks**: Always use **Neon** exclusively.
 2. **Design Review (設計レビュー)** — **run only when the correctness of the design's underlying theory is at stake (設計上の理論の正しさが必要とされるとき)**, e.g., algorithm/protocol correctness, concurrency or consistency guarantees, invariants, security models, numerical/ML math. Otherwise **skip this stage entirely**; change size or architectural scope alone is not a reason to review.
    - **When design-theoretic correctness is required**: Run a **single-pass** parallel cross-review with **Opus** (`claudeAgent` / `claude-opus-5-5`, `effort: "high"`) and **Astra** (`codex` / `gpt-6.3-astra`, `reasoningEffort: "high"`).
      - **Mathematical / formal rigor required (数理的・数学的な厳密さが要求されるとき)**: Escalate to **Fable** (`claudeAgent` / `claude-fable-5-2`, `effort: "xhigh"`) in place of Opus and **Astra** (`reasoningEffort: "xhigh"`). Fable and `xhigh` are slower and token-heavy, so reserve them for designs whose correctness hinges on proofs, numerical/algorithmic correctness, ML math, or similar formal reasoning — never as the default.
