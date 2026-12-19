@@ -9,11 +9,12 @@
 1. **Design (設計)**:
    - Delegate to **Neon** (`antigravity` / `gemini-4-neon`, `thought_level: "high"`) or **Carbon** (`antigravity` / `gemini-4-carbon`, `thought_level: "high"`).
    - **ML / machine learning tasks**: Always use **Neon** exclusively; for all other domains, choose between **Neon** and **Carbon** based on the task.
-2. **Design Review (設計レビュー)**:
-   - **Large / architectural changes**: Run a parallel cross-review with **Fable** (`claudeAgent` / `claude-fable-5-2`, `effort: "xhigh"`) and **Astra** (`codex` / `gpt-6.3-astra`, `reasoningEffort: "xhigh"`).
-     - **Agreed findings (意見一致)**: Hand back to **Neon / Carbon** to decide whether and how to revise the design.
-     - **Split opinions (意見対立)**: Have **Fable** and **Astra** deliberate on the contested points (passing each side's objections/arguments) to reach a clear resolution.
-   - **Small / scoped changes**: Either skip this stage or run a single review with **Opus** (`claudeAgent` / `claude-opus-5-5`).
+2. **Design Review (設計レビュー)** — **run only when the correctness of the design's underlying theory is at stake (設計上の理論の正しさが必要とされるとき)**, e.g., algorithm/protocol correctness, concurrency or consistency guarantees, invariants, security models, numerical/ML math. Otherwise **skip this stage entirely**; change size or architectural scope alone is not a reason to review.
+   - **When design-theoretic correctness is required**: Run a **single-pass** parallel cross-review with **Opus** (`claudeAgent` / `claude-opus-5-5`, `effort: "high"`) and **Astra** (`codex` / `gpt-6.3-astra`, `reasoningEffort: "high"`).
+     - **Mathematical / formal rigor required (数理的・数学的な厳密さが要求されるとき)**: Escalate to **Fable** (`claudeAgent` / `claude-fable-5-2`, `effort: "xhigh"`) in place of Opus and **Astra** (`reasoningEffort: "xhigh"`). Fable and `xhigh` are slower and token-heavy, so reserve them for designs whose correctness hinges on proofs, numerical/algorithmic correctness, ML math, or similar formal reasoning — never as the default.
+     - **Synthesis & arbitration (反映・裁定)**: Hand both reviews (agreed findings and any split opinions with each side's rationale) back to **Neon / Carbon** to arbitrate and revise the design (escalate to the user if the split hinges on product requirements). **Do not run reviewer-to-reviewer debates.**
+     - **Single-pass default (原則1パス)**: Once the designer revises the design, proceed straight to implementation without a second review round unless a critical theoretical flaw remains unresolved.
+   - **Everything else (incl. small / scoped changes, and large changes whose correctness does not hinge on design theory)**: Skip design review and go straight to implementation.
 3. **Code Implementation (コード実装)**:
    - Once the design is settled, delegate implementation to **Opus** (`claudeAgent` / `claude-opus-5-5`, `effort: "high"`) and **Sonnet** (`claudeAgent` / `claude-sonnet-5-5`, `effort: "high"`).
    - Actively parallelize across multiple subagents (e.g., splitting independent files/modules across Opus and Sonnet) to maximize speed to completion.
@@ -21,10 +22,11 @@
    - Review the finished code with **Astra** (`codex` / `gpt-6.3-astra`, `reasoningEffort: "medium"`).
 
 ## Flexibility, Fallbacks & Guardrails
-- **Rate-limit / availability fallback**: If one reviewer model (e.g., Fable or Astra) is rate-limited or unavailable, proceed with the remaining available reviewer alone rather than blocking.
+- **Rate-limit / availability fallback**: If one reviewer model (e.g., Opus, Fable or Astra) is rate-limited or unavailable, proceed with the remaining available reviewer alone rather than blocking.
 - **Adaptive reasoning levels**: The `thought_level` / `effort` / `reasoningEffort` values above are guidelines — scale them up or down according to task complexity and load.
 - **No recursive delegation**: Delegated child agents must execute their assigned work directly and must **not** spawn further subagents unless explicitly instructed.
 - **Trivial edits**: Tiny 1–2 line fixes or minor follow-ups may be applied directly by the coordinator without spinning up a delegate.
+- **Local zero-cost auxiliary model (`omlx`)**: For lightweight, token-saving auxiliary tasks (large log/file summarization, quick codebase scouting/classification, boilerplate or test-fixture drafting, privacy-sensitive local processing, or fallback when cloud APIs are rate-limited), you may delegate to **DeepSeek V4.1 Flash** (`pi` / `omlx/deepseek-v4.1-flash-1214-uncensored`, `thinking: "low"`–`"medium"`, or `opencode` / `omlx/deepseek-v4.1-flash-1214-uncensored`). Keep it out of core design, design-review, complex implementation, and code-review stages, and run at most **1 local task at a time** (avoid parallel fan-out or running alongside heavy local builds to prevent GPU/memory contention).
 
 ## Swift / Apple Package Preferences (Avoid Reinventing the Wheel)
 - **Actively adopt `QuantumLeap` (`https://github.com/qtmleap/QuantumLeap.git`) and the proven Swift packages it standardizes on**, rather than hand-rolling custom boilerplate for common Apple app infrastructure:

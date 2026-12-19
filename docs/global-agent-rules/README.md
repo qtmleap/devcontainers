@@ -37,7 +37,7 @@ so keep that layout.
 ## Snapshot, not a sync
 
 - Snapshot date: 2026-12-20.
-- `CLAUDE.md` sha256: `8be181cc4e8342fc23a81500dde71db3787e50f26225797492380e255e38357f`
+- `CLAUDE.md` sha256: `6e71b07d82522d703b0b7fdd5d90aed03aab2e1499f3b8eea33acb2cfa6b6b97`
   (recompute with `shasum -a 256 docs/global-agent-rules/CLAUDE.md`).
 - Nothing syncs automatically. Either edit the copy in this repo and `cp` it
   outward, or copy the live file back in and review the diff before committing.
