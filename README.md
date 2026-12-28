@@ -41,7 +41,8 @@ them as errors. The container covers `swift-format`, the coding agents and any
 SDK-independent code; compiling, testing and signing stay on a Mac. Its
 `integration.yaml` therefore ships lint only, with the macOS build job left as a
 documented per-project addition.
-Native app projects also adopt the shared iOS skill in bootstrap Step 2a.
+Native app projects follow the shared iOS documents by link; no skill is copied
+into them (see §3).
 
 ---
 
@@ -74,22 +75,6 @@ fi
 # discarding the root baseline that Step 1 just installed.
 EXAMPLE='<name>'
 cp -a "examples/$EXAMPLE/." "$TARGET/"
-
-# Step 2a (examples/swift-ios-app ONLY): install the instruction-only iOS skill.
-# Keep an existing skill (directory, file or symlink) and refuse to write through
-# a symlinked .agents or .agents/skills parent. Failures are reported, not hidden.
-if [ "$EXAMPLE" = 'swift-ios-app' ]; then
-  SKILL_DST="$TARGET/.agents/skills/ios-development"
-  if [ -L "$TARGET/.agents" ] || [ -L "$TARGET/.agents/skills" ]; then
-    echo "SKIPPED: ios-development was not installed; skill parent is a symlink. Adopt manually." >&2
-  elif [ -e "$SKILL_DST" ] || [ -L "$SKILL_DST" ]; then
-    echo "KEPT existing $SKILL_DST; contents unverified. Compare with diff -r (see §3)." >&2
-  else
-    mkdir -p "$TARGET/.agents/skills" \
-      && cp -a .agents/skills/ios-development "$SKILL_DST" \
-      || { echo "FAILED to install ios-development skill" >&2; exit 1; }
-  fi
-fi
 
 # Step 2b (by hand): merge the two .vscode/settings.json — see below.
 # There is no command for this. Both files are JSONC, so jq cannot parse them.
@@ -138,7 +123,7 @@ for downstream users.
 | File | Purpose |
 | --- | --- |
 | `AGENTS.md` | Portable parallel-development, verification, Tailscale preview, UI/store screenshot, ASC tool, named review routing (LocalGPT / Claude Code / LocalMCP / Codex), and App Review follow-up policy. Copy when absent; merge the marked block into existing project instructions. |
-| `.agents/skills/ios-development/` | Instruction-only native iOS/iPadOS workflow, test policy, release policy (TestFlight / submission / launch), and App Review follow-up reference. Copied only for `swift-ios-app` by Step 2a; see adoption and refresh below. |
+| `.agents/skills/ios-development/` | Instruction-only native iOS/iPadOS workflow, test policy, release policy (TestFlight / submission / launch), and App Review follow-up reference. Canonical copy, kept only in this repository and never copied into a target; projects read it by link, see below. |
 | `.codex/config.toml` | Shared gateway/model template; runs Codex in YOLO mode (`sandbox_mode = "danger-full-access"`, `approval_policy = "never"`) and Daybreak (`daybreak = true`) because the container is the sandbox. Copy only this file into the target root; credentials and session state are never copied. |
 | `.editorconfig` | Indent, EOL, charset. 2-space, LF, UTF-8. `ts/tsx/css/json` use single quotes. |
 | `.gitattributes` | Force LF on all text files. Marks lockfiles and `*.gen.ts` as `linguist-generated`. |
@@ -150,28 +135,30 @@ for downstream users.
 Root `.gitignore` and `LICENSE` and `README.md` are for maintaining this
 repository itself and are not copied into downstream projects.
 
-### Native iOS skill adoption and refresh
+### Shared iOS documents
 
-Codex discovers repository skills in `.agents/skills`; see the
-[official skills documentation](https://learn.chatgpt.com/docs/build-skills).
-After Step 2a, invoke `$ios-development`, or tell another agent to read
-`.agents/skills/ios-development/SKILL.md` explicitly. This does not rely on
-Claude discovering that directory or write to mounted `.claude`/`.codex` state.
+The iOS workflow lives only in this repository. Xcode projects carry no
+repository-specific skills; the shared `AGENTS.md` block links to:
 
-Step 2a keeps existing skills and reports symlinked parent directories for manual
-adoption. For an existing project, merge the shared AGENTS block as described in
-section 2 as well. Before refreshing a skill, run from the root of this checkout
-with `TARGET` set to the target project:
-`diff -r .agents/skills/ios-development "$TARGET/.agents/skills/ios-development"`.
-Merge explicitly, preserve local edits and symlinks, and record the source Git
-revision with the project's existing setup notes. There is no automatic sync.
+- [iOS development workflow](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/SKILL.md)
+- [testing policy](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/testing-policy.md)
+- [release policy](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/release-policy.md)
+- [App Review follow-up](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/app-review-followup.md)
 
-Future App Review submissions get a monitor and scoped rejection follow-up per
-`references/app-review-followup.md`; the template installs no jobs and adoption
-grants no Apple-write authority. Existing copies must explicitly merge the new
-references, `SKILL.md` and the AGENTS block (including review routing); nothing
-autosyncs. Include `references/release-policy.md` when merging. Release-policy
-adoption grants no Apple write, notification or release authority.
+Do not copy `.agents/skills/ios-development/` or any other repository skill into
+an Xcode project. For an existing project, merge the shared AGENTS block as
+described in section 2. If it still has a copy of the skill, move any
+project-specific edits into its own instructions, then remove the copy and
+references to it. Links follow `master`, so there is nothing to refresh.
+
+ASC MCP handles App Review monitoring automatically; create no additional
+monitoring jobs. Rejection handling follows the App Review follow-up document.
+Following these documents grants no Apple write, notification or release
+authority.
+
+The `gh-commit-identity` files that CommitGuard generates inside a container are
+separate, ignored local state (see [Guarded Git](#guarded-git-commitguard)); do
+not commit them.
 
 The shared AGENTS block also covers topic-session reuse, bounded review requests
 and evidence reuse. When the discovered Claude MCP supports review-session
@@ -403,8 +390,7 @@ Rules for any agent modifying this repository:
 
    An example directory is still not a whole project on its own: the root
    shared files of §3 have no per-example copies. A complete project is Step 1
-   **and** Step 2 together, never Step 2 alone. For `swift-ios-app`, Step 2 includes
-   the shared skill adoption in Step 2a.
+   **and** Step 2 together, never Step 2 alone.
 
 2. **Root = language-agnostic. Per-example = runtime-dependent.** If a config
    file's contents would be byte-identical across every conceivable example,
@@ -448,9 +434,9 @@ Rules for any agent modifying this repository:
    (currently `ios-development`). They hold no scripts, runners, servers or
    dependencies, are tracked and portable, and live only there: no per-example
    copies, none inside ignored or mounted `.codex/` or `.claude/`, no symlinks.
-   This runtime-specific source is a scoped exception to rule 2; it is loaded and
-   copied only when the native iOS example is selected. Tooling, servers and
-   roles stay in the plugins.
+   This runtime-specific source is a scoped exception to rule 2; it is read by
+   link for native iOS work and never copied into a target project. Tooling,
+   servers and roles stay in the plugins.
 
    Root `AGENTS.md` is allowed as portable shared policy text. Keep it independent
    of host-specific paths and installed tool state; discover capabilities on the

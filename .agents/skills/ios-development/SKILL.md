@@ -112,5 +112,6 @@ evidence. Report required missing evidence as "not verified".
   browser login. Keep signing/provisioning, upload acceptance, Apple processing,
   tester availability and review/release state as separate facts.
 - Submitting to App Review: follow
-  [references/app-review-followup.md](references/app-review-followup.md) for the
-  monitor, rejection handling and resubmission.
+  [references/app-review-followup.md](references/app-review-followup.md) for
+  rejection handling and resubmission. ASC MCP handles monitoring automatically;
+  create no additional T3 jobs.

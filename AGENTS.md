@@ -54,9 +54,8 @@ project-specific instructions and existing managed policy blocks when adopting.
   compares them with approved baselines for that same OS/device/configuration.
   Use separate 18/26 cells where both are supported; preserve other mandatory
   platform gates. Pure logic/unit and docs checks need no screenshots. Follow
-  `.agents/skills/ios-development/references/testing-policy.md` where present;
-  otherwise find the equivalent project workflow and report gaps. Capture-only
-  is not a visual pass.
+  the shared [testing policy](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/testing-policy.md)
+  and the project's own workflow; report gaps. Capture-only is not a visual pass.
 - Web mocks, previews and remote screenshot/comparison viewers default to
   Tailscale-only access. Discover the actual
   host's Tailscale IP or MagicDNS name and available port. Bind to the intended
@@ -67,15 +66,16 @@ project-specific instructions and existing managed policy blocks when adopting.
   localhost success alone does not prove remote access. Report any client-side
   reachability that could not be verified. Preserve existing services and ports.
 - For remote screenshots, return actual tailnet image/viewer links, not just
-  remote filesystem paths. Follow the sharing section of
-  `.agents/skills/ios-development/references/testing-policy.md` where present;
-  otherwise use the equivalent project workflow and report missing capabilities.
+  remote filesystem paths. Follow the shared
+  [screenshot sharing rules](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/testing-policy.md#sharing-remote-screenshots)
+  and report missing capabilities.
 - Distinguish mock data from real backend integration. A web prototype does not
   replace required native simulator/device UI verification.
 - For App Store marketing screenshots, use the app-store-screenshots skill from
   https://github.com/ParthJadhav/app-store-screenshots. Locate and read the skill on
   the execution host; reuse an existing installation and editor project. If the
-  capability is missing, report it and follow the appropriate installation flow.
+  capability is missing, report it and follow the appropriate installation flow
+  at user/host level, never inside an Xcode project repository.
 - Reuse suitable captures from the verified app revision; recapture affected
   screens/device/locale/theme conditions when they change. Use the editor for
   localized copy, device frames, layout, and export; visually check exported
@@ -97,17 +97,15 @@ project-specific instructions and existing managed policy blocks when adopting.
 - Keep upload acceptance, Apple processing completion, tester availability, and
   App Review/release state distinct. Inspect operation status after an uncertain
   upload or write instead of blindly resending it.
-- When an App Review submission is confirmed (or an authorized submitted app is
-  read back), create or update one monitor for that exact app/platform in the
-  app's existing chat: hourly by default (configurable), quiet when unchanged.
-  Read current rejection messages, fix within scope, verify, and resubmit when
+- ASC MCP handles App Review monitoring automatically; create no additional T3
+  jobs, scheduled tasks or other agent-side polling for it. When handling a
+  rejection, read current messages, fix within scope, verify, and resubmit when
   the state requires it; human scope and stricter gates still apply. Classify
   the issue before writes; never auto-resubmit withdrawn submissions or replay
   uncertain writes. Sending reviewer replies needs explicit human authority.
-  Follow
-  `.agents/skills/ios-development/references/app-review-followup.md` if present;
-  else find an equivalent release workflow. Report missing monitoring/tool
-  capabilities explicitly; never claim an unscheduled monitor is active.
+  Follow the shared
+  [App Review follow-up](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/app-review-followup.md).
+  Report missing tool capabilities explicitly.
 
 ## Review routing and named reviewers
 
@@ -180,11 +178,16 @@ existing review policy always still apply.
 ## Native iOS / iPadOS work
 
 - For native iOS/iPadOS (or associated macOS target) features, debugging,
-  review, testing, or release, read `.agents/skills/ios-development/SKILL.md`
-  if present in the project; otherwise continue with the rules above. Skip it
-  for web-only work and generic documentation.
-- For packaging, TestFlight, App Store submission or launch, also read
-  `.agents/skills/ios-development/references/release-policy.md` if present.
+  review, testing, or release, read the shared
+  [iOS development workflow](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/SKILL.md).
+  Skip it for web-only work and generic documentation.
+- For packaging, TestFlight, App Store submission or launch, also read the shared
+  [release policy](https://github.com/qtmleap/devcontainers/blob/master/.agents/skills/ios-development/references/release-policy.md).
+- Read these documents by link. Do not copy or install them, or any other
+  repository-specific skill, into an Xcode project. Project-specific rules stay
+  in that project's own instructions and take precedence. If a document cannot
+  be read, report it, continue with the rules above and the project's gates, and
+  do not claim the shared policy was followed.
 <!-- /development-orchestration -->
 
 <!-- non-code-verification -->
